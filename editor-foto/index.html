@@ -148,6 +148,13 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 }
 .picker input { width: 30px; height: 28px; padding: 0; border: 0; background: none; cursor: pointer; }
 button.link { border: 0; background: none; padding: 6px 4px; color: var(--muted); text-decoration: underline; font-weight: 500; }
+.tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.tools button { padding: 8px 12px; font-size: 0.85rem; }
+.sub { display: grid; gap: 6px; font-size: 0.8rem; color: var(--muted); }
+.seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.seg button { padding: 7px 11px; font-size: 0.85rem; font-weight: 500; }
+.seg button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.stage.drop { outline: 3px dashed var(--accent); outline-offset: -3px; }
 .field { display: grid; gap: 6px; font-size: 0.85rem; color: var(--muted); }
 label.field { display: grid; gap: 4px; font-size: 0.85rem; color: var(--muted); }
 textarea {
@@ -244,7 +251,9 @@ details p { margin: 8px 0; }
     <div class="body">
       <div class="row">
         <button class="primary" id="pickBtn" type="button">Pilih gambar</button>
+        <button id="pasteBtn" type="button">Tempel gambar</button>
       </div>
+      <p class="hint" style="margin:0">Di PC, Anda juga bisa menekan <strong>Ctrl + V</strong> setelah menyalin gambar, atau menyeret file gambar ke kotak pratinjau.</p>
       <input id="fileInput" type="file" accept="image/*" hidden>
     </div>
   </section>
@@ -262,6 +271,14 @@ details p { margin: 8px 0; }
           </label>
           <button id="bgReset" type="button" class="link">Warna awal</button>
         </div>
+        <div class="tools">
+          <button id="randomBtn" type="button">Warna acak</button>
+          <button id="eyeBtn" type="button" hidden>Ambil warna dari layar</button>
+        </div>
+        <div class="sub" id="photoColorsWrap" hidden>
+          <span>Saran warna dari foto</span>
+          <div class="swatches" id="photoSwatches"></div>
+        </div>
       </div>
       <div class="zoom">
         <span>Perbesar</span>
@@ -275,6 +292,15 @@ details p { margin: 8px 0; }
         <textarea id="nameInput" rows="2" maxlength="60" placeholder="Tulis nama di sini"></textarea>
       </label>
       <div class="counter" id="counter">0 / 60</div>
+      <div class="field">Gaya huruf nama
+        <div class="seg" id="caseGroup" role="group" aria-label="Gaya huruf nama">
+          <button type="button" data-case="asli" aria-pressed="true">Seperti ketikan</button>
+          <button type="button" data-case="title">Kapital Tiap Kata</button>
+          <button type="button" data-case="sentence">Kapital awal</button>
+          <button type="button" data-case="upper">HURUF BESAR</button>
+          <button type="button" data-case="lower">huruf kecil</button>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -346,6 +372,8 @@ details p { margin: 8px 0; }
   var bgColor = DEFAULT_BG;
   var photo = null;
   var view = { zoom: 1, ox: 0, oy: 0 };
+  var textCase = "asli";
+  var CASE_KEY = "bingkai-foto-huruf";
 
   function toast(msg) {
     toastEl.textContent = msg;
@@ -403,11 +431,27 @@ details p { margin: 8px 0; }
 
   // Saat nama masih kosong, pratinjau di layar menampilkan contoh tipis.
   // Contoh ini tidak ikut masuk ke JPG hasil unduhan.
+  // Ubah gaya huruf nama. Isian asli di kolom tidak diubah, hanya tampilannya di gambar.
+  function applyCase(text) {
+    switch (textCase) {
+      case "upper": return text.toLocaleUpperCase("id");
+      case "lower": return text.toLocaleLowerCase("id");
+      case "title":
+        return text.toLocaleLowerCase("id").replace(/(^|[\s\-'’.(])(\S)/g, function (m, sep, ch) {
+          return sep + ch.toLocaleUpperCase("id");
+        });
+      case "sentence":
+        var t = text.toLocaleLowerCase("id");
+        return t.replace(/\S/, function (ch) { return ch.toLocaleUpperCase("id"); });
+      default: return text;
+    }
+  }
+
   function drawName(forExport) {
     var text = nameInput.value;
     var ghost = !text.trim();
     if (ghost && forExport === true) return;
-    if (ghost) text = "Nama Anda";
+    text = applyCase(ghost ? "Nama Anda" : text);
     var size = TEXT.size, lines = wrap(text, size);
     while (lines.length > TEXT.maxLines && size > TEXT.minSize) {
       size -= 1;
@@ -490,9 +534,109 @@ details p { margin: 8px 0; }
       resetBtn.disabled = false;
       setZoom(1);
       document.getElementById("hint").textContent = "Geser foto dengan jari. Cubit atau pakai slider untuk memperbesar.";
+      showPhotoColors();
     };
     img.onerror = function () { toast("Foto gagal dibuka. Coba foto lain."); };
     img.src = url;
+  }
+
+  // ---- Alat bantu warna ----
+  function hexToRgb(hex) {
+    var n = parseInt(hex.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  function rgbToHex(r, g, b) {
+    return "#" + [r, g, b].map(function (v) {
+      return Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, "0");
+    }).join("");
+  }
+  function rgbToHsl(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    var max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, h = 0, s = 0;
+    if (max !== min) {
+      var d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+      else if (max === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h /= 6;
+    }
+    return [h, s, l];
+  }
+  function hslToHex(h, s, l) {
+    function f(n) {
+      var k = (n + h * 12) % 12, a = s * Math.min(l, 1 - l);
+      return 255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)));
+    }
+    return rgbToHex(f(0), f(8), f(4));
+  }
+  function luminance(hex) {
+    return hexToRgb(hex).reduce(function (sum, v, i) {
+      v /= 255;
+      v = v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+      return sum + v * [0.2126, 0.7152, 0.0722][i];
+    }, 0);
+  }
+  // Gelapkan warna sampai nama berwarna putih tetap mudah dibaca (kontras minimal 3:1).
+  function readable(hex) {
+    var hsl = rgbToHsl.apply(null, hexToRgb(hex));
+    var out = hex;
+    while (1.05 / (luminance(out) + 0.05) < 3 && hsl[2] > 0.08) {
+      hsl[2] -= 0.03;
+      out = hslToHex(hsl[0], hsl[1], hsl[2]);
+    }
+    return out;
+  }
+  function randomColor() {
+    var h = Math.random(), s = 0.55 + Math.random() * 0.3, l = 0.36 + Math.random() * 0.14;
+    return readable(hslToHex(h, s, l));
+  }
+
+  // Ambil 5 warna dominan dari foto, dikelompokkan per rentang rona.
+  function photoPalette(img) {
+    var N = 48, c = document.createElement("canvas");
+    c.width = N; c.height = N;
+    var cx = c.getContext("2d", { willReadFrequently: true });
+    cx.drawImage(img, 0, 0, N, N);
+    var data = cx.getImageData(0, 0, N, N).data;
+    var buckets = {};
+    for (var i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 128) continue;
+      var r = data[i], g = data[i + 1], b = data[i + 2];
+      var hsl = rgbToHsl(r, g, b);
+      if (hsl[2] < 0.1 || hsl[2] > 0.94) continue;
+      var key = hsl[1] < 0.18 ? "abu" : "h" + Math.floor(hsl[0] * 18);
+      var bk = buckets[key] || (buckets[key] = { n: 0, r: 0, g: 0, b: 0, sat: 0 });
+      bk.n++; bk.r += r; bk.g += g; bk.b += b; bk.sat += hsl[1];
+    }
+    return Object.keys(buckets).map(function (k) {
+      var bk = buckets[k];
+      // Warna cerah sedikit diutamakan agar saran tidak didominasi abu-abu.
+      return { hex: rgbToHex(bk.r / bk.n, bk.g / bk.n, bk.b / bk.n), score: bk.n * (0.5 + bk.sat / bk.n) };
+    }).sort(function (a, b) { return b.score - a.score; })
+      .slice(0, 5)
+      .map(function (c) { return readable(c.hex); });
+  }
+
+  function makeSwatch(color, parent) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "swatch";
+    b.dataset.color = color;
+    b.style.background = color;
+    b.setAttribute("aria-label", "Warna " + color.toUpperCase());
+    b.addEventListener("click", function () { setBg(color, true); });
+    parent.appendChild(b);
+  }
+
+  function showPhotoColors() {
+    var box = document.getElementById("photoSwatches");
+    box.innerHTML = "";
+    var colors = [];
+    try { colors = photoPalette(photo); } catch (err) {}
+    colors.forEach(function (c) { makeSwatch(c, box); });
+    document.getElementById("photoColorsWrap").hidden = colors.length === 0;
+    setBg(bgColor, false);
   }
 
   function setBg(color, remember) {
@@ -574,18 +718,74 @@ details p { margin: 8px 0; }
 
   // ---- Warna latar ----
   var swatchBox = document.getElementById("swatches");
-  SWATCHES.forEach(function (c) {
-    var b = document.createElement("button");
-    b.type = "button";
-    b.className = "swatch";
-    b.dataset.color = c;
-    b.style.background = c;
-    b.setAttribute("aria-label", "Warna " + c);
-    b.addEventListener("click", function () { setBg(c, true); });
-    swatchBox.appendChild(b);
-  });
+  SWATCHES.forEach(function (c) { makeSwatch(c, swatchBox); });
   document.getElementById("bgInput").addEventListener("input", function (e) { setBg(e.target.value, true); });
   document.getElementById("bgReset").addEventListener("click", function () { setBg(DEFAULT_BG, true); });
+  document.getElementById("randomBtn").addEventListener("click", function () { setBg(randomColor(), true); });
+
+  // Pipet warna: tersedia di Chrome/Edge versi PC. Bisa mengambil warna dari foto di pratinjau.
+  var eyeBtn = document.getElementById("eyeBtn");
+  if (window.EyeDropper) {
+    eyeBtn.hidden = false;
+    eyeBtn.addEventListener("click", function () {
+      new window.EyeDropper().open().then(function (r) {
+        setBg(r.sRGBHex.toLowerCase(), true);
+      }).catch(function () {});
+    });
+  }
+
+  // ---- Gaya huruf ----
+  function setCase(mode, remember) {
+    textCase = mode;
+    Array.prototype.forEach.call(document.querySelectorAll("#caseGroup button"), function (b) {
+      b.setAttribute("aria-pressed", b.dataset.case === mode ? "true" : "false");
+    });
+    if (remember) { try { localStorage.setItem(CASE_KEY, mode); } catch (err) {} }
+    render();
+  }
+  Array.prototype.forEach.call(document.querySelectorAll("#caseGroup button"), function (b) {
+    b.addEventListener("click", function () { setCase(b.dataset.case, true); });
+  });
+
+  // ---- Tempel dan seret gambar ----
+  document.addEventListener("paste", function (e) {
+    var items = (e.clipboardData && e.clipboardData.items) || [];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].kind === "file" && /^image\//.test(items[i].type)) {
+        e.preventDefault();
+        loadPhoto(items[i].getAsFile());
+        toast("Gambar ditempel.");
+        return;
+      }
+    }
+  });
+  document.getElementById("pasteBtn").addEventListener("click", function () {
+    var fallback = "Salin gambar dulu, lalu tekan Ctrl + V di halaman ini.";
+    if (!navigator.clipboard || !navigator.clipboard.read) { toast(fallback); return; }
+    navigator.clipboard.read().then(function (items) {
+      for (var i = 0; i < items.length; i++) {
+        var type = items[i].types.find(function (t) { return /^image\//.test(t); });
+        if (type) {
+          return items[i].getType(type).then(function (blob) {
+            loadPhoto(new File([blob], "tempel.png", { type: blob.type || type }));
+            toast("Gambar ditempel.");
+          });
+        }
+      }
+      toast("Papan klip tidak berisi gambar. Salin gambar dulu.");
+    }).catch(function () { toast(fallback); });
+  });
+  ["dragenter", "dragover"].forEach(function (ev) {
+    stage.addEventListener(ev, function (e) { e.preventDefault(); stage.classList.add("drop"); });
+  });
+  ["dragleave", "drop"].forEach(function (ev) {
+    stage.addEventListener(ev, function () { stage.classList.remove("drop"); });
+  });
+  stage.addEventListener("drop", function (e) {
+    e.preventDefault();
+    var f = e.dataTransfer && e.dataTransfer.files[0];
+    if (f) loadPhoto(f);
+  });
 
   // ---- Pratinjau lalu unduh ----
   var lastBlob = null, lastUrl = null;
@@ -650,6 +850,9 @@ details p { margin: 8px 0; }
   logo.onload = render;
   logo.src = LOGO_SRC;
   setBg(/^#[0-9a-f]{6}$/i.test(saved || "") ? saved : DEFAULT_BG, false);
+  var savedCase = null;
+  try { savedCase = localStorage.getItem(CASE_KEY); } catch (err) {}
+  setCase(/^(asli|title|sentence|upper|lower)$/.test(savedCase || "") ? savedCase : "asli", false);
   var fontsReady = document.fonts && document.fonts.load
     ? Promise.all([document.fonts.load("700 46px Arimo"), document.fonts.load("600 30px Figtree")])
     : Promise.resolve();

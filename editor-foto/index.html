@@ -325,6 +325,14 @@ details p { margin: 8px 0; }
     <h2 id="pvTitle">Pratinjau hasil</h2>
     <img id="resultImg" alt="Hasil akhir 1080 × 1080">
     <p class="info" id="resultInfo"></p>
+    <div class="field">Ukuran file maksimal
+      <div class="seg" id="sizeGroup" role="group" aria-label="Ukuran file maksimal">
+        <button type="button" data-size="25">25 KB</button>
+        <button type="button" data-size="50">50 KB</button>
+        <button type="button" data-size="100">100 KB</button>
+        <button type="button" data-size="best">Kualitas terbaik</button>
+      </div>
+    </div>
     <div class="actions">
       <button class="primary" id="downloadBtn" type="button">Unduh JPG</button>
       <div class="two">
@@ -350,7 +358,10 @@ details p { margin: 8px 0; }
   var PLACEHOLDER = "#c8d1d9";
   var JPG_QUALITY = 0.92;
   // Batas ukuran file hasil unduhan. Kualitas JPG diturunkan otomatis sampai file muat.
-  var MAX_BYTES = 25 * 1024;
+  // Pilihan batas ukuran file (KB). "best" berarti tanpa batas, kualitas 92%.
+  var SIZE_LIMITS = { "25": 25, "50": 50, "100": 100, "best": 0 };
+  var SIZE_KEY = "bingkai-foto-ukuran";
+  var sizeChoice = "25";
   var DEFAULT_BG = "#ff751f";
   // Logo: lebar 242 px, tengah horizontal, sesuai posisi di template Canva.
   var LOGO = { w: 242, cx: 540, cy: 274 };
@@ -801,10 +812,11 @@ details p { margin: 8px 0; }
     return new Promise(function (resolve) { c.toBlob(resolve, "image/jpeg", q); });
   }
 
-  // Cari kualitas JPG tertinggi yang hasilnya tidak lebih dari MAX_BYTES (pencarian biner).
-  function compressToLimit(c) {
+  // Cari kualitas JPG tertinggi yang hasilnya tidak lebih dari batas (pencarian biner).
+  function compressToLimit(c, kb) {
+    var MAX_BYTES = kb * 1024;
     return toBlobAsync(c, JPG_QUALITY).then(function (best) {
-      if (!best || best.size <= MAX_BYTES) return { blob: best, q: JPG_QUALITY };
+      if (!best || !kb || best.size <= MAX_BYTES) return { blob: best, q: JPG_QUALITY };
       var lo = 0.05, hi = JPG_QUALITY, found = null, foundQ = lo, step = 0;
       function next() {
         if (step++ >= 7) {
@@ -820,18 +832,26 @@ details p { margin: 8px 0; }
     });
   }
 
-  function openPreview() {
-    if (!photo) { toast("Pilih gambar dulu."); return; }
-    // Gambar versi bersih (tanpa contoh nama tipis) ke kanvas terpisah, lalu kembalikan pratinjau layar.
-    render(true);
-    var snap = document.createElement("canvas");
-    snap.width = SIZE; snap.height = SIZE;
-    snap.getContext("2d").drawImage(canvas, 0, 0);
-    render();
-    var btn = document.getElementById("previewBtn");
-    btn.disabled = true;
-    compressToLimit(snap).then(function (res) {
-      btn.disabled = false;
+  var snap = null, compressJob = 0;
+
+  function setSize(id, remember) {
+    sizeChoice = SIZE_LIMITS.hasOwnProperty(id) ? id : "25";
+    Array.prototype.forEach.call(document.querySelectorAll("#sizeGroup button"), function (b) {
+      b.setAttribute("aria-pressed", b.dataset.size === sizeChoice ? "true" : "false");
+    });
+    if (remember) { try { localStorage.setItem(SIZE_KEY, sizeChoice); } catch (err) {} }
+  }
+
+  // Kompres ulang gambar pratinjau sesuai pilihan ukuran.
+  function buildResult() {
+    var job = ++compressJob;
+    var kb = SIZE_LIMITS[sizeChoice];
+    var dl = document.getElementById("downloadBtn");
+    dl.disabled = true;
+    document.getElementById("resultInfo").textContent = "Menyiapkan file...";
+    return compressToLimit(snap, kb).then(function (res) {
+      if (job !== compressJob) return;
+      dl.disabled = false;
       var blob = res.blob;
       if (!blob) { toast("Gagal membuat JPG. Coba lagi."); return; }
       if (lastUrl) URL.revokeObjectURL(lastUrl);
@@ -839,13 +859,39 @@ details p { margin: 8px 0; }
       lastUrl = URL.createObjectURL(blob);
       document.getElementById("resultImg").src = lastUrl;
       document.getElementById("resultInfo").textContent =
-        "1080 × 1080 piksel · " + Math.max(1, Math.round(blob.size / 1024)) + " KB (maks. 25 KB) · kualitas " +
-        Math.round(res.q * 100) + "% · " + fileName();
+        "1080 × 1080 piksel · " + Math.max(1, Math.round(blob.size / 1024)) + " KB" +
+        (kb ? " (maks. " + kb + " KB)" : "") + " · kualitas " + Math.round(res.q * 100) + "% · " + fileName();
+    });
+  }
+
+  function openPreview() {
+    if (!photo) { toast("Pilih gambar dulu."); return; }
+    // Gambar versi bersih (tanpa contoh nama tipis) ke kanvas terpisah, lalu kembalikan pratinjau layar.
+    render(true);
+    snap = document.createElement("canvas");
+    snap.width = SIZE; snap.height = SIZE;
+    snap.getContext("2d").drawImage(canvas, 0, 0);
+    render();
+    var btn = document.getElementById("previewBtn");
+    btn.disabled = true;
+    buildResult().then(function () {
+      btn.disabled = false;
       previewEl.hidden = false;
       document.body.style.overflow = "hidden";
       document.getElementById("downloadBtn").focus();
     });
   }
+
+  Array.prototype.forEach.call(document.querySelectorAll("#sizeGroup button"), function (b) {
+    b.addEventListener("click", function () {
+      setSize(b.dataset.size, true);
+      if (snap) buildResult();
+    });
+  });
+  var savedSize = null;
+  try { savedSize = localStorage.getItem(SIZE_KEY); } catch (err) {}
+  setSize(savedSize || "25", false);
+
   function closePreview() {
     previewEl.hidden = true;
     document.body.style.overflow = "";

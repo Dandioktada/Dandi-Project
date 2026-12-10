@@ -349,6 +349,8 @@ details p { margin: 8px 0; }
   var TEXT = { x: 323.83, y: 335.01 + 409.98 + NAME_GAP, w: 432.33, size: 46.67, lineHeight: 1.13, maxLines: 2, minSize: 30, color: "#ffffff", font: "Arimo" };
   var PLACEHOLDER = "#c8d1d9";
   var JPG_QUALITY = 0.92;
+  // Batas ukuran file hasil unduhan. Kualitas JPG diturunkan otomatis sampai file muat.
+  var MAX_BYTES = 25 * 1024;
   var DEFAULT_BG = "#ff751f";
   // Logo: lebar 242 px, tengah horizontal, sesuai posisi di template Canva.
   var LOGO = { w: 242, cx: 540, cy: 274 };
@@ -795,22 +797,54 @@ details p { margin: 8px 0; }
     var slug = nameInput.value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
     return "frame-ibtimes-" + (slug || "foto") + ".jpg";
   }
+  function toBlobAsync(c, q) {
+    return new Promise(function (resolve) { c.toBlob(resolve, "image/jpeg", q); });
+  }
+
+  // Cari kualitas JPG tertinggi yang hasilnya tidak lebih dari MAX_BYTES (pencarian biner).
+  function compressToLimit(c) {
+    return toBlobAsync(c, JPG_QUALITY).then(function (best) {
+      if (!best || best.size <= MAX_BYTES) return { blob: best, q: JPG_QUALITY };
+      var lo = 0.05, hi = JPG_QUALITY, found = null, foundQ = lo, step = 0;
+      function next() {
+        if (step++ >= 7) {
+          return found ? { blob: found, q: foundQ } : toBlobAsync(c, lo).then(function (b) { return { blob: b, q: lo }; });
+        }
+        var mid = (lo + hi) / 2;
+        return toBlobAsync(c, mid).then(function (b) {
+          if (b && b.size <= MAX_BYTES) { found = b; foundQ = mid; lo = mid; } else { hi = mid; }
+          return next();
+        });
+      }
+      return next();
+    });
+  }
+
   function openPreview() {
     if (!photo) { toast("Pilih gambar dulu."); return; }
+    // Gambar versi bersih (tanpa contoh nama tipis) ke kanvas terpisah, lalu kembalikan pratinjau layar.
     render(true);
-    canvas.toBlob(function (blob) {
-      render();
+    var snap = document.createElement("canvas");
+    snap.width = SIZE; snap.height = SIZE;
+    snap.getContext("2d").drawImage(canvas, 0, 0);
+    render();
+    var btn = document.getElementById("previewBtn");
+    btn.disabled = true;
+    compressToLimit(snap).then(function (res) {
+      btn.disabled = false;
+      var blob = res.blob;
       if (!blob) { toast("Gagal membuat JPG. Coba lagi."); return; }
       if (lastUrl) URL.revokeObjectURL(lastUrl);
       lastBlob = blob;
       lastUrl = URL.createObjectURL(blob);
       document.getElementById("resultImg").src = lastUrl;
       document.getElementById("resultInfo").textContent =
-        "1080 × 1080 piksel · " + Math.round(blob.size / 1024) + " KB · " + fileName();
+        "1080 × 1080 piksel · " + Math.max(1, Math.round(blob.size / 1024)) + " KB (maks. 25 KB) · kualitas " +
+        Math.round(res.q * 100) + "% · " + fileName();
       previewEl.hidden = false;
       document.body.style.overflow = "hidden";
       document.getElementById("downloadBtn").focus();
-    }, "image/jpeg", JPG_QUALITY);
+    });
   }
   function closePreview() {
     previewEl.hidden = true;

@@ -23,6 +23,7 @@
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; }
 body {
   background: var(--bg);
@@ -271,8 +272,12 @@ details p { margin: 8px 0; }
           </label>
           <button id="bgReset" type="button" class="link">Warna awal</button>
         </div>
+        <div class="sub">
+          <span>Nuansa warna acak</span>
+          <div class="seg" id="toneGroup" role="group" aria-label="Nuansa warna acak"></div>
+        </div>
         <div class="tools">
-          <button id="randomBtn" type="button">Warna acak</button>
+          <button id="randomBtn" type="button" class="primary">Warna acak</button>
           <button id="eyeBtn" type="button" hidden>Ambil warna dari layar</button>
         </div>
         <div class="sub" id="photoColorsWrap" hidden>
@@ -600,10 +605,55 @@ details p { margin: 8px 0; }
     }
     return out;
   }
+  // Nuansa warna acak. Rentang rona (h, derajat), kejenuhan (s) dan kecerahan (l) tiap nuansa.
+  // Semua hasil wajib kontras minimal 3:1 dengan teks dan logo putih.
+  var TONES = [
+    { id: "semua", label: "Semua" },
+    { id: "pastel", label: "Pastel", h: [[0, 360]], s: [0.4, 0.75], l: [0.56, 0.7], minL: 0.48 },
+    { id: "cerah", label: "Cerah", h: [[0, 360]], s: [0.75, 0.95], l: [0.42, 0.56], minL: 0.34 },
+    { id: "neon", label: "Neon", h: [[0, 360]], s: [0.95, 1], l: [0.45, 0.58], minL: 0.36 },
+    { id: "jewel", label: "Jewel", h: [[0, 360]], s: [0.6, 0.9], l: [0.24, 0.4], minL: 0.2 },
+    { id: "earth", label: "Earth", h: [[10, 50], [60, 110], [180, 200]], s: [0.2, 0.5], l: [0.28, 0.48], minL: 0.2 },
+    { id: "muted", label: "Muted", h: [[0, 360]], s: [0.12, 0.32], l: [0.36, 0.55], minL: 0.28 },
+    { id: "vintage", label: "Vintage", h: [[0, 25], [25, 55], [90, 150], [170, 210], [330, 360]], s: [0.3, 0.55], l: [0.34, 0.5], minL: 0.26 },
+    { id: "senja", label: "Senja", h: [[300, 360], [0, 45]], s: [0.6, 0.9], l: [0.42, 0.58], minL: 0.32 }
+  ];
+  var TONE_KEY = "bingkai-foto-nuansa";
+  var toneChoice = "semua";
+  var lastRandom = null;
+
+  function rand(a, b) { return a + Math.random() * (b - a); }
+  function contrastWhite(hex) { return 1.05 / (luminance(hex) + 0.05); }
+  function hueGap(a, b) { var d = Math.abs(a - b) % 1; return Math.min(d, 1 - d) * 360; }
+
   function randomColor() {
-    var h = Math.random(), s = 0.55 + Math.random() * 0.3, l = 0.36 + Math.random() * 0.14;
-    return readable(hslToHex(h, s, l));
+    var pool = TONES.filter(function (t) { return t.h; });
+    var fixed = toneChoice === "semua" ? null : pool.filter(function (t) { return t.id === toneChoice; })[0];
+    for (var tries = 0; tries < 400; tries++) {
+      var t = fixed || pool[Math.floor(Math.random() * pool.length)];
+      var range = t.h[Math.floor(Math.random() * t.h.length)];
+      var h = rand(range[0], range[1]) / 360, sat = rand(t.s[0], t.s[1]), l = rand(t.l[0], t.l[1]);
+      var hex = hslToHex(h, sat, l);
+      // Kalau terlalu terang untuk teks putih, turunkan kecerahan sedikit demi sedikit, tapi jangan keluar dari nuansanya.
+      while (contrastWhite(hex) < 3 && l > t.minL) { l -= 0.02; hex = hslToHex(h, sat, l); }
+      if (contrastWhite(hex) < 3) continue;
+      // Hindari warna yang mirip dengan hasil acak sebelumnya, supaya terasa benar-benar acak.
+      if (lastRandom && sat > 0.25 && lastRandom.s > 0.25 && hueGap(h, lastRandom.h) < 40) continue;
+      if (lastRandom && Math.abs(l - lastRandom.l) < 0.04 && hueGap(h, lastRandom.h) < 15) continue;
+      lastRandom = { h: h, s: sat, l: l };
+      return hex;
+    }
+    return readable(hslToHex(Math.random(), 0.7, 0.45));
   }
+
+  function setTone(id, remember) {
+    toneChoice = TONES.some(function (t) { return t.id === id; }) ? id : "semua";
+    Array.prototype.forEach.call(document.querySelectorAll("#toneGroup button"), function (b) {
+      b.setAttribute("aria-pressed", b.dataset.tone === toneChoice ? "true" : "false");
+    });
+    if (remember) { try { localStorage.setItem(TONE_KEY, toneChoice); } catch (err) {} }
+  }
+
 
   // Ambil 5 warna dominan dari foto, dikelompokkan per rentang rona.
   function photoPalette(img) {
@@ -735,6 +785,19 @@ details p { margin: 8px 0; }
   document.getElementById("bgInput").addEventListener("input", function (e) { setBg(e.target.value, true); });
   document.getElementById("bgReset").addEventListener("click", function () { setBg(DEFAULT_BG, true); });
   document.getElementById("randomBtn").addEventListener("click", function () { setBg(randomColor(), true); });
+  var toneBox = document.getElementById("toneGroup");
+  TONES.forEach(function (t) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.dataset.tone = t.id;
+    b.textContent = t.label;
+    // Pilih nuansa langsung memberi satu warna acak dari nuansa itu.
+    b.addEventListener("click", function () { setTone(t.id, true); setBg(randomColor(), true); });
+    toneBox.appendChild(b);
+  });
+  var savedTone = null;
+  try { savedTone = localStorage.getItem(TONE_KEY); } catch (err) {}
+  setTone(savedTone || "semua", false);
 
   // Pipet warna: tersedia di Chrome/Edge versi PC. Bisa mengambil warna dari foto di pratinjau.
   var eyeBtn = document.getElementById("eyeBtn");

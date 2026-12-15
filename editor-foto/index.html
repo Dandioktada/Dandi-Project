@@ -149,6 +149,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 }
 .picker input { width: 30px; height: 28px; padding: 0; border: 0; background: none; cursor: pointer; }
 button.link { border: 0; background: none; padding: 6px 4px; color: var(--muted); text-decoration: underline; font-weight: 500; }
+.icon-btn { padding: 11px 12px; white-space: nowrap; }
 .tools { display: flex; flex-wrap: wrap; gap: 8px; }
 .tools button { padding: 8px 12px; font-size: 0.85rem; }
 .sub { display: grid; gap: 6px; font-size: 0.8rem; color: var(--muted); }
@@ -253,6 +254,9 @@ details p { margin: 8px 0; }
       <div class="row">
         <button class="primary" id="pickBtn" type="button">Pilih gambar</button>
         <button id="pasteBtn" type="button">Tempel gambar</button>
+        <button id="rotateBtn" class="icon-btn" type="button" aria-label="Putar 90 derajat searah jarum jam" title="Putar 90°" disabled>↻ Putar</button>
+        <button id="flipHBtn" class="icon-btn" type="button" aria-label="Balik kiri-kanan" title="Balik kiri-kanan" disabled>⇆ Balik</button>
+        <button id="flipVBtn" class="icon-btn" type="button" aria-label="Balik atas-bawah" title="Balik atas-bawah" disabled>⇅ Balik</button>
       </div>
       <p class="hint" style="margin:0">Di PC, Anda juga bisa menekan <strong>Ctrl + V</strong> setelah menyalin gambar, atau menyeret file gambar ke kotak pratinjau.</p>
       <input id="fileInput" type="file" accept="image/*" hidden>
@@ -389,7 +393,7 @@ details p { margin: 8px 0; }
   var logo = new Image();
   var bgColor = DEFAULT_BG;
   var photo = null;
-  var view = { zoom: 1, ox: 0, oy: 0 };
+  var view = { zoom: 1, ox: 0, oy: 0, rot: 0, fx: false, fy: false };
   var textCase = "asli";
   var CASE_KEY = "bingkai-foto-huruf";
 
@@ -411,9 +415,13 @@ details p { margin: 8px 0; }
   }
 
   // Ukuran foto agar selalu menutupi kotak (mode "cover"), dikali zoom.
+  // Saat diputar 90° atau 270°, lebar dan tinggi foto bertukar.
   function photoSize() {
-    var s = Math.max(BOX.w / photo.naturalWidth, BOX.h / photo.naturalHeight) * view.zoom;
-    return { w: photo.naturalWidth * s, h: photo.naturalHeight * s };
+    var side = view.rot % 180 !== 0;
+    var iw = side ? photo.naturalHeight : photo.naturalWidth;
+    var ih = side ? photo.naturalWidth : photo.naturalHeight;
+    var s = Math.max(BOX.w / iw, BOX.h / ih) * view.zoom;
+    return { w: iw * s, h: ih * s, scale: s };
   }
 
   function clampOffset() {
@@ -516,7 +524,12 @@ details p { margin: 8px 0; }
     if (photo) {
       var d = photoSize();
       ctx.imageSmoothingQuality = "high";
-      ctx.drawImage(photo, BOX.x + BOX.w / 2 - d.w / 2 + view.ox, BOX.y + BOX.h / 2 - d.h / 2 + view.oy, d.w, d.h);
+      var pw = photo.naturalWidth * d.scale, ph = photo.naturalHeight * d.scale;
+      ctx.translate(BOX.x + BOX.w / 2 + view.ox, BOX.y + BOX.h / 2 + view.oy);
+      // Balik dulu (sesuai arah di layar), lalu putar.
+      ctx.scale(view.fx ? -1 : 1, view.fy ? -1 : 1);
+      ctx.rotate(view.rot * Math.PI / 180);
+      ctx.drawImage(photo, -pw / 2, -ph / 2, pw, ph);
     } else {
       ctx.fillStyle = PLACEHOLDER;
       ctx.fillRect(BOX.x, BOX.y, BOX.w, BOX.h);
@@ -547,9 +560,10 @@ details p { margin: 8px 0; }
     var img = new Image();
     img.onload = function () {
       photo = img;
-      view = { zoom: 1, ox: 0, oy: 0 };
+      view = { zoom: 1, ox: 0, oy: 0, rot: 0, fx: false, fy: false };
       zoomInput.disabled = false;
       resetBtn.disabled = false;
+      ["rotateBtn", "flipHBtn", "flipVBtn"].forEach(function (id) { document.getElementById(id).disabled = false; });
       setZoom(1);
       document.getElementById("hint").textContent = "Geser foto dengan jari. Cubit atau pakai slider untuk memperbesar.";
       showPhotoColors();
@@ -773,7 +787,27 @@ details p { margin: 8px 0; }
   var fileInput = document.getElementById("fileInput");
   fileInput.addEventListener("change", function () { loadPhoto(fileInput.files[0]); fileInput.value = ""; });
   zoomInput.addEventListener("input", function () { setZoom(parseFloat(zoomInput.value)); });
-  resetBtn.addEventListener("click", function () { view.ox = 0; view.oy = 0; setZoom(1); });
+  resetBtn.addEventListener("click", function () {
+    view.ox = 0; view.oy = 0; view.rot = 0; view.fx = false; view.fy = false;
+    setZoom(1);
+  });
+  document.getElementById("rotateBtn").addEventListener("click", function () {
+    if (!photo) return;
+    view.rot = (view.rot + 90) % 360;
+    // Posisi geser ikut diputar supaya bagian foto yang terlihat tetap sama.
+    var ox = view.ox; view.ox = -view.oy; view.oy = ox;
+    clampOffset(); render();
+  });
+  document.getElementById("flipHBtn").addEventListener("click", function () {
+    if (!photo) return;
+    view.fx = !view.fx; view.ox = -view.ox;
+    render();
+  });
+  document.getElementById("flipVBtn").addEventListener("click", function () {
+    if (!photo) return;
+    view.fy = !view.fy; view.oy = -view.oy;
+    render();
+  });
   nameInput.addEventListener("input", function () {
     counter.textContent = nameInput.value.length + " / 60";
     render();
